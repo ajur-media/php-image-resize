@@ -454,14 +454,83 @@ class ImageResizeTest extends TestCase
     {
         $resize = ImageResize::createFromString(base64_decode($this->image_string));
         $image = $resize->getImageAsString();
-        $this->assertEquals(35, mb_strlen($image));
+
+        $info = getimagesizefromstring($image);
+        $this->assertIsArray($info);
+        $this->assertEquals(IMAGETYPE_GIF, $info[2]);
+        $this->assertEquals(1, $info[0]);
+        $this->assertEquals(1, $info[1]);
     }
 
     public function testToString()
     {
         $resize = ImageResize::createFromString(base64_decode($this->image_string));
         $image = (string)$resize;
-        $this->assertEquals(35, mb_strlen($image));
+
+        $info = getimagesizefromstring($image);
+        $this->assertIsArray($info);
+        $this->assertEquals(IMAGETYPE_GIF, $info[2]);
+    }
+
+    public function testSaveInvalidImageType()
+    {
+        $image = $this->createImage(200, 100, 'png');
+        $resize = new ImageResize($image);
+
+        $this->expectException(ImageResizeException::class);
+        $this->expectExceptionMessage('Unsupported image type');
+
+        $resize->save($this->getTempFile(), 999);
+    }
+
+    public function testSaveExactSizeOddDimensions()
+    {
+        $image = $this->createImage(200, 100, 'png');
+        $resize = new ImageResize($image);
+        $filename = $this->getTempFile();
+
+        $resize->save($filename, IMAGETYPE_PNG, null, null, [101, 51]);
+
+        $info = getimagesize($filename);
+        $this->assertEquals(101, $info[0]);
+        $this->assertEquals(51, $info[1]);
+        $this->assertEquals(IMAGETYPE_PNG, $info[2]);
+    }
+
+    public function testResizeZeroDimensions()
+    {
+        $image = $this->createImage(200, 100, 'png');
+        $resize = new ImageResize($image);
+
+        $this->expectException(ImageResizeException::class);
+        $resize->resize(0, 100);
+    }
+
+    public function testCropZeroDimensions()
+    {
+        $image = $this->createImage(200, 100, 'png');
+        $resize = new ImageResize($image);
+
+        $this->expectException(ImageResizeException::class);
+        $resize->crop(100, 0);
+    }
+
+    public function testExifOrientationRotate()
+    {
+        $image = $this->createImageWithExifOrientation(200, 100, 6);
+        $resize = new ImageResize($image);
+
+        $this->assertEquals(100, $resize->getSourceWidth());
+        $this->assertEquals(200, $resize->getSourceHeight());
+    }
+
+    public function testExifOrientationFlip()
+    {
+        $image = $this->createImageWithExifOrientation(200, 100, 5);
+        $resize = new ImageResize($image);
+
+        $this->assertEquals(100, $resize->getSourceWidth());
+        $this->assertEquals(200, $resize->getSourceHeight());
     }
 
 
@@ -553,6 +622,27 @@ class ImageResizeTest extends TestCase
     private function getTempFile()
     {
         return tempnam(sys_get_temp_dir(), 'resize_test_image');
+    }
+
+    private function createImageWithExifOrientation($width, $height, $orientation)
+    {
+        $image = imagecreatetruecolor($width, $height);
+        $filename = $this->getTempFile();
+        imagejpeg($image, $filename, 95);
+
+        $jpeg = file_get_contents($filename);
+
+        // Minimal APP1 Exif segment with a single Orientation tag
+        $tiff = "II" . pack('v', 42) . pack('V', 8)
+            . pack('v', 1)
+            . pack('vvVV', 0x0112, 3, 1, $orientation)
+            . pack('V', 0);
+        $app1 = "\xFF\xE1" . pack('n', strlen($tiff) + 8) . "Exif\x00\x00" . $tiff;
+
+        $jpeg = substr($jpeg, 0, 2) . $app1 . substr($jpeg, 2);
+        file_put_contents($filename, $jpeg);
+
+        return $filename;
     }
 
 }

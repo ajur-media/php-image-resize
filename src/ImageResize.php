@@ -95,15 +95,14 @@ class ImageResize implements ImageResizeInterface
         }
 
         $checkWEBP = false;
+        $mime_type = finfo_file( $f_info, $filename );
 
-        if (strstr( finfo_file( $f_info, $filename ), 'image/webp' ) !== false) {
+        if (is_string( $mime_type ) && str_contains( $mime_type, 'image/webp' )) {
             $checkWEBP = true;
             $this->source_type = IMAGETYPE_WEBP;
         }
 
-        if (!$image_info = getimagesize( $filename, $this->source_info )) {
-            $image_info = getimagesize( $filename );
-        }
+        $image_info = @getimagesize( $filename, $this->source_info );
 
         if (!$checkWEBP) {
             if (!$image_info) {
@@ -129,10 +128,16 @@ class ImageResize implements ImageResizeInterface
                 break;
             }
             case IMAGETYPE_WEBP: {
+                if (!function_exists( 'imagecreatefromwebp' )) {
+                    throw new ImageResizeException( self::class . ' ERROR: WebP support is not available in GD' );
+                }
                 $this->source_image = imagecreatefromwebp( $filename );
                 break;
             }
             case IMAGETYPE_BMP: {
+                if (!function_exists( 'imagecreatefrombmp' )) {
+                    throw new ImageResizeException( self::class . ' ERROR: BMP support is not available in GD' );
+                }
                 $this->source_image = imagecreatefrombmp( $filename );
                 break;
             }
@@ -194,7 +199,7 @@ class ImageResize implements ImageResizeInterface
         }
 
         if ($orientation === 5 || $orientation === 4 || $orientation === 7) {
-            if (!imageflip( $img, IMG_FLIP_HORIZONTAL )) {
+            if (!imageflip( $img, \IMG_FLIP_HORIZONTAL )) {
                 throw new ImageResizeException(self::class . ' ERROR: Flipping image failed.');
             }
         }
@@ -217,6 +222,8 @@ class ImageResize implements ImageResizeInterface
         }
 
         // Prepare image pattern for conversion
+
+        $dest_image = null;
 
         switch ($image_type) {
             case IMAGETYPE_GIF: {
@@ -327,17 +334,30 @@ class ImageResize implements ImageResizeInterface
                 break;
             }
             case IMAGETYPE_BMP: {
+                if (!function_exists( 'imagebmp' )) {
+                    throw new ImageResizeException(self::class . ' ERROR: BMP support is not available in GD');
+                }
+
                 if (!empty($exact_size)) {
                     $dest_image = imagecreatetruecolor($exact_size[0], $exact_size[1]);
+                    if (false === $dest_image) {
+                        throw new ImageResizeException(self::class . ' Error creating image/bmp resource');
+                    }
                     $background = imagecolorallocate($dest_image, 255, 255, 255);
                     imagefilledrectangle($dest_image, 0, 0, $exact_size[0], $exact_size[1], $background);
                 } else {
                     $dest_image = imagecreatetruecolor($this->getDestWidth(), $this->getDestHeight());
+                    if (false === $dest_image) {
+                        throw new ImageResizeException(self::class . ' Error creating image/bmp resource');
+                    }
                     $background = imagecolorallocate($dest_image, 255, 255, 255);
                     imagefilledrectangle($dest_image, 0, 0, $this->getDestWidth(), $this->getDestHeight(), $background);
                 }
 
                 break;
+            }
+            default: {
+                throw new ImageResizeException(self::class . ' ERROR: Unsupported image type');
             }
         }
 
@@ -348,11 +368,11 @@ class ImageResize implements ImageResizeInterface
         if (!empty( $exact_size ) && is_array( $exact_size )) {
             if ($this->getSourceHeight() < $this->getSourceWidth()) {
                 $this->dest_x = 0;
-                $this->dest_y = ($exact_size[ 1 ] - $this->getDestHeight()) / 2;
+                $this->dest_y = (int) round(($exact_size[ 1 ] - $this->getDestHeight()) / 2);
             }
 
             if ($this->getSourceHeight() > $this->getSourceWidth()) {
-                $this->dest_x = ($exact_size[ 0 ] - $this->getDestWidth()) / 2;
+                $this->dest_x = (int) round(($exact_size[ 0 ] - $this->getDestWidth()) / 2);
                 $this->dest_y = 0;
             }
         }
@@ -410,6 +430,10 @@ class ImageResize implements ImageResizeInterface
                 break;
             }
             case IMAGETYPE_WEBP: {
+                if (!function_exists( 'imagewebp' )) {
+                    throw new ImageResizeException(self::class . ' ERROR: WebP support is not available in GD');
+                }
+
                 if ($quality === null) {
                     $quality = $this->quality_webp;
                 }
@@ -444,10 +468,6 @@ class ImageResize implements ImageResizeInterface
             throw new ImageResizeException(self::class . ' ERROR: setting destination file permissions failed');
         }
 
-        if (!imagedestroy( $dest_image )) {
-            throw new ImageResizeException(self::class . ' ERROR: cleaning temporary image failed.');
-        }
-
         return $this;
     }
 
@@ -458,15 +478,17 @@ class ImageResize implements ImageResizeInterface
             throw new ImageResizeException(self::class . 'ERROR: generating temporary filename failed');
         }
 
-        $this->save( $temporary_filename, $image_type, $quality );
+        try {
+            $this->save( $temporary_filename, $image_type, $quality );
 
-        $data = file_get_contents( $temporary_filename );
-        if (false === $data) {
-            throw new ImageResizeException(self::class . ' ERROR: loading temporary file failed');
-        }
-
-        if (!unlink( $temporary_filename )) {
-            throw new ImageResizeException(self::class . ' ERROR: unlinking temporary file failed');
+            $data = file_get_contents( $temporary_filename );
+            if (false === $data) {
+                throw new ImageResizeException(self::class . ' ERROR: loading temporary file failed');
+            }
+        } finally {
+            if (is_file( $temporary_filename )) {
+                @unlink( $temporary_filename );
+            }
         }
 
         return $data;
@@ -575,6 +597,13 @@ class ImageResize implements ImageResizeInterface
 
     public function resize($width, $height, $allow_enlarge = false): self
     {
+        if (!is_numeric( $width ) || !is_numeric( $height ) || $width <= 0 || $height <= 0) {
+            throw new ImageResizeException(self::class . ' ERROR: Width and height must be positive numbers');
+        }
+
+        $width = (int) round( $width );
+        $height = (int) round( $height );
+
         // if the user hasn't explicitly allowed enlarging,
         // but either of the dimensions are larger then the original,
         // then just use original dimensions - this logic may need rethinking
@@ -597,6 +626,13 @@ class ImageResize implements ImageResizeInterface
 
     public function crop($width, $height, $allow_enlarge = false, $position = self::CROPCENTER): self
     {
+        if (!is_numeric( $width ) || !is_numeric( $height ) || $width <= 0 || $height <= 0) {
+            throw new ImageResizeException(self::class . ' ERROR: Width and height must be positive numbers');
+        }
+
+        $width = (int) round( $width );
+        $height = (int) round( $height );
+
         if (!$allow_enlarge) {
             // this logic is slightly different to resize(),
             // it will only reset dimensions to the original
@@ -755,14 +791,14 @@ class ImageResize implements ImageResizeInterface
                 break;
         }
 
-        if ($angle === 90 || $angle === 270) {
-            // Swap width and height after 90/270-degree rotation
-            $this->original_w = imagesy($image);
-            $this->original_h = imagesx($image);
-        }
-
         if (false === $image) {
             throw new ImageResizeException(self::class . ' ERROR: Image rotation failed');
+        }
+
+        if ($angle === 90 || $angle === 270) {
+            // Swap width and height after 90/270-degree rotation
+            $this->original_w = imagesx($image);
+            $this->original_h = imagesy($image);
         }
 
         return $image;

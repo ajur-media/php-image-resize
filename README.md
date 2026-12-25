@@ -326,7 +326,7 @@ $image->addFilter(function ($imageDesc) use ($image18Plus) {
 Flip
 --------
 
-Flips an image using a given mode and this method is only for PHP version 5.4.
+Rotates an image by 0, 90, 180 or 270 degrees.
 
 ```php
 $flip = new ImageResize('image.png');
