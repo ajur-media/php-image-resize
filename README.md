@@ -12,6 +12,9 @@ This library is enhanced fork of https://github.com/gumlet/php-image-resize crea
 Setup
 -----
 
+Requirements: PHP 8.2+, with GD and Fileinfo extensions (Exif extension is required for JPEG auto-rotation).
+Tested on PHP 8.2 and PHP 8.4.
+
 This package is available through Packagist with the vendor and package identifier the same as this repo.
 
 Use [Composer](https://getcomposer.org/): 
